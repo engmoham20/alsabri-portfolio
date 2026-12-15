@@ -1,0 +1,1 @@
+{"routes":[{"path":"/","title":"Home"},{"path":"/project/:id","title":"Project detail"},{"path":"/admin","title":"Admin dashboard"}]}

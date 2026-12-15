@@ -1,0 +1,50 @@
+{
+  "name": "alsabri-portfolio",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "scripts": {
+    "dev": "concurrently -k \"npm run client:dev\" \"npm run php:dev\"",
+    "client:dev": "vite --host 0.0.0.0 --port 3000",
+    "server:dev": "tsx watch server/index.ts",
+    "php:dev": "php -d extension=pdo_pgsql -S 0.0.0.0:4000 php-api/index.php",
+    "build": "tsc -b && vite build",
+    "start": "node dist-server/index.js",
+    "migrate:json": "tsx scripts/migrate-json-to-postgres.ts",
+    "migrate:json:dry-run": "tsx scripts/migrate-json-to-postgres.ts --dry-run",
+    "check": "tsc -b --pretty false",
+    "preview": "vite preview --host 0.0.0.0 --port 3000"
+  },
+  "dependencies": {
+    "@hookform/resolvers": "^3.9.0",
+    "cors": "^2.8.5",
+    "dotenv": "^18.0.10",
+    "express": "^4.21.1",
+    "express-rate-limit": "^7.4.1",
+    "framer-motion": "^11.11.17",
+    "helmet": "^8.0.0",
+    "lucide-react": "^0.468.0",
+    "pg": "^8.23.1",
+    "react": "^18.3.1",
+    "react-dom": "^18.3.1",
+    "react-hook-form": "^7.53.2",
+    "react-router-dom": "^6.28.0",
+    "zod": "^3.23.8"
+  },
+  "devDependencies": {
+    "@types/cors": "^2.8.17",
+    "@types/express": "^5.0.0",
+    "@types/node": "^22.10.2",
+    "@types/pg": "^8.23.1",
+    "@types/react": "^18.3.12",
+    "@types/react-dom": "^18.3.1",
+    "@vitejs/plugin-react": "^4.3.4",
+    "autoprefixer": "^10.4.20",
+    "concurrently": "^9.1.0",
+    "postcss": "^8.4.49",
+    "tailwindcss": "^3.4.16",
+    "tsx": "^4.19.2",
+    "typescript": "^5.7.2",
+    "vite": "^6.0.5"
+  }
+}

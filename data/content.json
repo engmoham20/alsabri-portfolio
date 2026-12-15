@@ -1,0 +1,146 @@
+{
+  "profile": {
+    "name": "Mohammed Ahmed Alsabri",
+    "roles": [
+      "IT Engineer",
+      "Flutter Developer",
+      "Web Developer",
+      "Software Developer"
+    ],
+    "bio": "I design and build software that earns its place in the workflow — from thoughtful mobile products to dependable web systems.",
+    "email": "demo@example.com",
+    "phone": "+000 000 0000",
+    "github": "https://github.com/",
+    "linkedin": "https://linkedin.com/",
+    "whatsapp": "https://wa.me/0000000000",
+    "cvUrl": ""
+  },
+  "projects": [
+    {
+      "id": "pulseboard",
+      "title": "Pulseboard",
+      "eyebrow": "Demo case study · 01",
+      "category": "Web applications",
+      "description": "A calm operational dashboard concept for teams that need signal, not noise.",
+      "detail": "Pulseboard explores how a complex data surface can feel legible in a few seconds.",
+      "year": "2025",
+      "tags": [
+        "React",
+        "TypeScript",
+        "Data UX"
+      ],
+      "accent": "#39d7ff",
+      "featured": true,
+      "image": "",
+      "githubUrl": "https://github.com/",
+      "liveUrl": ""
+    },
+    {
+      "id": "fieldnote",
+      "title": "Fieldnote",
+      "eyebrow": "Demo case study · 02",
+      "category": "Mobile applications",
+      "description": "A mobile workflow for capturing on-site notes, photos, and follow-up tasks.",
+      "detail": "Fieldnote translates a messy field workflow into a focused sequence.",
+      "year": "2024",
+      "tags": [
+        "Flutter",
+        "Mobile UX",
+        "Offline-first"
+      ],
+      "accent": "#a78bfa",
+      "image": "",
+      "githubUrl": "https://github.com/",
+      "liveUrl": ""
+    },
+    {
+      "id": "atlasops",
+      "title": "Atlas Ops",
+      "eyebrow": "Demo case study · 03",
+      "category": "Systems",
+      "description": "A management system concept connecting people, processes, and measurable progress.",
+      "detail": "Atlas Ops demonstrates a modular system architecture with clear information boundaries.",
+      "year": "2024",
+      "tags": [
+        "Node.js",
+        "MySQL",
+        "Systems"
+      ],
+      "accent": "#34d399",
+      "image": "",
+      "githubUrl": "https://github.com/",
+      "liveUrl": ""
+    },
+    {
+      "id": "luma-commerce",
+      "title": "Luma Commerce",
+      "eyebrow": "Demo case study · 04",
+      "category": "Web applications",
+      "description": "A storefront interface shaped around editorial product discovery and speed.",
+      "detail": "Luma Commerce shows how a portfolio can present design systems and performance decisions.",
+      "year": "2023",
+      "tags": [
+        "Vite",
+        "UI systems",
+        "Responsive"
+      ],
+      "accent": "#fbbf24",
+      "image": "",
+      "githubUrl": "https://github.com/",
+      "liveUrl": ""
+    }
+  ],
+  "skills": [
+    {
+      "id": "flutter",
+      "name": "Flutter & Dart",
+      "note": "Mobile product foundations",
+      "level": 86,
+      "color": "#39d7ff",
+      "icon": "mobile"
+    },
+    {
+      "id": "react",
+      "name": "React & TypeScript",
+      "note": "Interfaces with clear intent",
+      "level": 82,
+      "color": "#60a5fa",
+      "icon": "code"
+    },
+    {
+      "id": "node",
+      "name": "Node.js APIs",
+      "note": "Reliable application services",
+      "level": 74,
+      "color": "#34d399",
+      "icon": "terminal"
+    },
+    {
+      "id": "uiux",
+      "name": "Product UI / UX",
+      "note": "From flow to final detail",
+      "level": 78,
+      "color": "#c4b5fd",
+      "icon": "design"
+    },
+    {
+      "id": "database",
+      "name": "Database Management",
+      "note": "Structured data thinking",
+      "level": 68,
+      "color": "#fbbf24",
+      "icon": "layers"
+    },
+    {
+      "id": "git",
+      "name": "Git & Delivery",
+      "note": "Small steps, shipped well",
+      "level": 77,
+      "color": "#fb7185",
+      "icon": "zap"
+    }
+  ],
+  "experiences": [],
+  "education": [],
+  "certificates": []
+}

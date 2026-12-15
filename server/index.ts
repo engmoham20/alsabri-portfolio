@@ -1,0 +1,103 @@
+import cors from 'cors';
+import express, { type NextFunction, type Request, type Response } from 'express';
+import rateLimit from 'express-rate-limit';
+import helmet from 'helmet';
+import crypto from 'node:crypto';
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { Pool } from 'pg';
+
+type Project = { id: string; title: string; category: string; eyebrow: string; description: string; year: string; tags: string[]; accent: string; featured?: boolean; detail: string; image?: string; githubUrl?: string; liveUrl?: string };
+type Skill = { id: string; name: string; note: string; level: number; color: string; icon: string };
+type Experience = { id: string; title: string; company: string; employmentType: string; startDate: string; endDate: string; description: string; achievements: string[]; technologies: string[]; current: boolean };
+type Education = { id: string; institution: string; degree: string; field: string; startDate: string; endDate: string; coursework: string; training: string };
+type Certificate = { id: string; title: string; issuer: string; issueDate: string; description: string; verificationUrl: string; image?: string };
+type Content = { profile: { name: string; roles: string[]; bio: string; email: string; phone: string; github: string; linkedin: string; whatsapp: string; cvUrl: string }; projects: Project[]; skills: Skill[]; experiences: Experience[]; education: Education[]; certificates: Certificate[] };
+type Session = { username: string; expiresAt: number };
+
+const app = express();
+const port = Number(process.env.API_PORT ?? (process.env.NODE_ENV === 'production' ? process.env.PORT : undefined) ?? 4000);
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const dataDir = path.resolve(__dirname, '../data');
+const dataFile = path.join(dataDir, 'content.json');
+const sessions = new Map<string, Session>();
+const adminUsername = process.env.ADMIN_USERNAME ?? 'admin';
+const adminPassword = process.env.ADMIN_PASSWORD ?? 'Admin@2026!';
+const db = process.env.DATABASE_URL ? new Pool({ connectionString: process.env.DATABASE_URL, ssl: process.env.DATABASE_SSL === 'false' ? false : { rejectUnauthorized: false } }) : null;
+
+const fallbackContent: Content = {
+  profile: { name: 'Mohammed Ahmed Alsabri', roles: ['IT Engineer', 'Flutter Developer', 'Web Developer', 'Software Developer'], bio: 'I design and build software that earns its place in the workflow — from thoughtful mobile products to dependable web systems.', email: 'demo@example.com', phone: '+000 000 0000', github: 'https://github.com/', linkedin: 'https://linkedin.com/', whatsapp: 'https://wa.me/0000000000', cvUrl: '' },
+  projects: [
+    { id: 'pulseboard', title: 'Pulseboard', eyebrow: 'Demo case study · 01', category: 'Web applications', description: 'A calm operational dashboard concept for teams that need signal, not noise.', detail: 'Pulseboard explores how a complex data surface can feel legible in a few seconds.', year: '2025', tags: ['React', 'TypeScript', 'Data UX'], accent: '#39d7ff', featured: true, image: '', githubUrl: 'https://github.com/', liveUrl: '' },
+    { id: 'fieldnote', title: 'Fieldnote', eyebrow: 'Demo case study · 02', category: 'Mobile applications', description: 'A mobile workflow for capturing on-site notes, photos, and follow-up tasks.', detail: 'Fieldnote translates a messy field workflow into a focused sequence.', year: '2024', tags: ['Flutter', 'Mobile UX', 'Offline-first'], accent: '#a78bfa', image: '', githubUrl: 'https://github.com/', liveUrl: '' },
+    { id: 'atlasops', title: 'Atlas Ops', eyebrow: 'Demo case study · 03', category: 'Systems', description: 'A management system concept connecting people, processes, and measurable progress.', detail: 'Atlas Ops demonstrates a modular system architecture with clear information boundaries.', year: '2024', tags: ['Node.js', 'MySQL', 'Systems'], accent: '#34d399', image: '', githubUrl: 'https://github.com/', liveUrl: '' },
+    { id: 'luma-commerce', title: 'Luma Commerce', eyebrow: 'Demo case study · 04', category: 'Web applications', description: 'A storefront interface shaped around editorial product discovery and speed.', detail: 'Luma Commerce shows how a portfolio can present design systems and performance decisions.', year: '2023', tags: ['Vite', 'UI systems', 'Responsive'], accent: '#fbbf24', image: '', githubUrl: 'https://github.com/', liveUrl: '' },
+  ],
+  skills: [
+    { id: 'flutter', name: 'Flutter & Dart', note: 'Mobile product foundations', level: 86, color: '#39d7ff', icon: 'mobile' },
+    { id: 'react', name: 'React & TypeScript', note: 'Interfaces with clear intent', level: 82, color: '#60a5fa', icon: 'code' },
+    { id: 'node', name: 'Node.js APIs', note: 'Reliable application services', level: 74, color: '#34d399', icon: 'terminal' },
+    { id: 'uiux', name: 'Product UI / UX', note: 'From flow to final detail', level: 78, color: '#c4b5fd', icon: 'design' },
+    { id: 'database', name: 'Database Management', note: 'Structured data thinking', level: 68, color: '#fbbf24', icon: 'layers' },
+    { id: 'git', name: 'Git & Delivery', note: 'Small steps, shipped well', level: 77, color: '#fb7185', icon: 'zap' },
+  ],
+  experiences: [],
+  education: [],
+  certificates: [],
+};
+
+function readContent(): Content {
+  try {
+    const saved = JSON.parse(fs.readFileSync(dataFile, 'utf8')) as Partial<Content>;
+    return { ...fallbackContent, ...saved, experiences: saved.experiences ?? [], education: saved.education ?? [], certificates: saved.certificates ?? [] };
+  } catch { fs.mkdirSync(dataDir, { recursive: true }); fs.writeFileSync(dataFile, JSON.stringify(fallbackContent, null, 2)); return fallbackContent; }
+}
+function writeContent(content: Content) { fs.mkdirSync(dataDir, { recursive: true }); fs.writeFileSync(dataFile, JSON.stringify(content, null, 2)); }
+function token() { return crypto.randomBytes(32).toString('hex'); }
+function auth(req: Request, res: Response, next: NextFunction) { const value = req.headers.cookie?.match(/alsabri_admin=([^;]+)/)?.[1]; const session = value ? sessions.get(value) : undefined; if (!session || session.expiresAt < Date.now()) { res.status(401).json({ ok: false, message: 'Authentication required.' }); return; } (req as Request & { admin?: string }).admin = session.username; next(); }
+function cleanProject(input: Partial<Project>): Project { return { id: String(input.id ?? crypto.randomUUID()), title: String(input.title ?? 'Untitled project').slice(0, 120), category: String(input.category ?? 'Other'), eyebrow: String(input.eyebrow ?? 'Portfolio project'), description: String(input.description ?? ''), detail: String(input.detail ?? input.description ?? ''), year: String(input.year ?? new Date().getFullYear()), tags: Array.isArray(input.tags) ? input.tags.map(String).slice(0, 12) : [], accent: String(input.accent ?? '#39d7ff'), featured: Boolean(input.featured), image: String(input.image ?? ''), githubUrl: String(input.githubUrl ?? ''), liveUrl: String(input.liveUrl ?? '') }; }
+function cleanSkill(input: Partial<Skill>): Skill { return { id: String(input.id ?? crypto.randomUUID()), name: String(input.name ?? 'New skill').slice(0, 80), note: String(input.note ?? ''), level: Math.max(0, Math.min(100, Number(input.level ?? 50))), color: String(input.color ?? '#39d7ff'), icon: String(input.icon ?? 'code') }; }
+function cleanExperience(input: Partial<Experience>): Experience { return { id: String(input.id ?? crypto.randomUUID()), title: String(input.title ?? 'New position'), company: String(input.company ?? ''), employmentType: String(input.employmentType ?? 'Full-time'), startDate: String(input.startDate ?? ''), endDate: String(input.endDate ?? ''), description: String(input.description ?? ''), achievements: Array.isArray(input.achievements) ? input.achievements.map(String).slice(0, 12) : [], technologies: Array.isArray(input.technologies) ? input.technologies.map(String).slice(0, 20) : [], current: Boolean(input.current) }; }
+function cleanEducation(input: Partial<Education>): Education { return { id: String(input.id ?? crypto.randomUUID()), institution: String(input.institution ?? ''), degree: String(input.degree ?? ''), field: String(input.field ?? ''), startDate: String(input.startDate ?? ''), endDate: String(input.endDate ?? ''), coursework: String(input.coursework ?? ''), training: String(input.training ?? '') }; }
+function cleanCertificate(input: Partial<Certificate>): Certificate { return { id: String(input.id ?? crypto.randomUUID()), title: String(input.title ?? 'New certificate'), issuer: String(input.issuer ?? ''), issueDate: String(input.issueDate ?? ''), description: String(input.description ?? ''), verificationUrl: String(input.verificationUrl ?? ''), image: String(input.image ?? '') }; }
+function projectFromRow(row: Record<string, unknown>): Project { return { id: String(row.id), title: String(row.title), category: String(row.category), eyebrow: String(row.eyebrow), description: String(row.description), detail: String(row.detail), year: String(row.year), tags: Array.isArray(row.tags) ? row.tags.map(String) : [], accent: String(row.accent), featured: Boolean(row.featured), image: String(row.image_url ?? ''), githubUrl: String(row.github_url ?? ''), liveUrl: String(row.live_url ?? '') }; }
+function skillFromRow(row: Record<string, unknown>): Skill { return { id: String(row.id), name: String(row.name), note: String(row.note), level: Number(row.level), color: String(row.color), icon: String(row.icon) }; }
+async function requireDb(res: Response): Promise<Pool | null> { if (!db) { res.status(503).json({ ok: false, message: 'PostgreSQL is not configured. Set DATABASE_URL first.' }); return null; } return db; }
+
+app.use(helmet({ contentSecurityPolicy: false }));
+app.use(cors({ origin: true, credentials: true }));
+app.use(express.json({ limit: '8mb' }));
+app.use(rateLimit({ windowMs: 60_000, limit: 120, standardHeaders: true, legacyHeaders: false }));
+
+app.get('/api/health', (_req, res) => res.json({ ok: true, service: 'alsabri-api', timestamp: new Date().toISOString() }));
+app.get('/api/content', async (_req, res) => { const content = readContent(); if (!db) { res.json(content); return; } try { const [projects, skills] = await Promise.all([db.query('SELECT * FROM projects ORDER BY sort_order ASC, created_at DESC'), db.query('SELECT * FROM skills ORDER BY sort_order ASC, created_at DESC')]); res.json({ ...content, projects: projects.rows.map(projectFromRow), skills: skills.rows.map(skillFromRow) }); } catch (error) { console.error(error); res.status(500).json({ ok: false, message: 'Could not load database content.' }); } });
+app.get('/api/profile', (_req, res) => res.json(readContent().profile));
+app.post('/api/contact', (req, res) => { const { fullName, email, subject, message } = req.body as Record<string, unknown>; if (![fullName, email, subject, message].every((value) => typeof value === 'string' && value.trim().length > 0)) { res.status(400).json({ ok: false, message: 'Please complete every field.' }); return; } res.status(202).json({ ok: true, message: 'Message received.' }); });
+
+app.post('/api/admin/login', (req, res) => { const { username, password } = req.body as Record<string, unknown>; if (username !== adminUsername || password !== adminPassword) { res.status(401).json({ ok: false, message: 'Invalid username or password.' }); return; } const sessionToken = token(); sessions.set(sessionToken, { username: adminUsername, expiresAt: Date.now() + 8 * 60 * 60 * 1000 }); res.cookie('alsabri_admin', sessionToken, { httpOnly: true, sameSite: 'none', secure: true, maxAge: 8 * 60 * 60 * 1000 }); res.json({ ok: true, username: adminUsername }); });
+app.post('/api/admin/logout', auth, (req, res) => { const value = req.headers.cookie?.match(/alsabri_admin=([^;]+)/)?.[1]; if (value) sessions.delete(value); res.clearCookie('alsabri_admin', { httpOnly: true, sameSite: 'none', secure: true }); res.json({ ok: true }); });
+app.get('/api/admin/me', auth, (req, res) => res.json({ ok: true, username: (req as Request & { admin?: string }).admin }));
+app.put('/api/admin/profile', auth, (req, res) => { const content = readContent(); content.profile = { ...content.profile, ...req.body }; writeContent(content); res.json(content.profile); });
+app.get('/api/admin/projects', auth, async (_req, res) => { const pool = await requireDb(res); if (!pool) return; try { const result = await pool.query('SELECT * FROM projects ORDER BY sort_order ASC, created_at DESC'); res.json(result.rows.map(projectFromRow)); } catch (error) { console.error(error); res.status(500).json({ ok: false, message: 'Could not load projects.' }); } });
+app.post('/api/admin/projects', auth, async (req, res) => { const pool = await requireDb(res); if (!pool) return; if (!req.body?.title || typeof req.body.title !== 'string') { res.status(400).json({ ok: false, message: 'Project title is required.' }); return; } const project = cleanProject(req.body); try { const result = await pool.query(`INSERT INTO projects (id,title,category,eyebrow,description,detail,year,tags,accent,featured,image_url,github_url,live_url,sort_order) VALUES ($1,$2,$3,$4,$5,$6,$7,$8::jsonb,$9,$10,$11,$12,$13,(SELECT COALESCE(MIN(sort_order),0)-1 FROM projects)) RETURNING *`, [project.id, project.title, project.category, project.eyebrow, project.description, project.detail, project.year, JSON.stringify(project.tags), project.accent, project.featured, project.image, project.githubUrl, project.liveUrl]); res.status(201).json(projectFromRow(result.rows[0])); } catch (error) { console.error(error); res.status(500).json({ ok: false, message: 'Could not create project.' }); } });
+app.put('/api/admin/projects/:id', auth, async (req, res) => { const pool = await requireDb(res); if (!pool) return; try { const current = await pool.query('SELECT * FROM projects WHERE id = $1', [req.params.id]); if (!current.rowCount) { res.status(404).json({ ok: false, message: 'Project not found.' }); return; } const project = cleanProject({ ...projectFromRow(current.rows[0]), ...req.body, id: req.params.id }); const result = await pool.query(`UPDATE projects SET title=$2,category=$3,eyebrow=$4,description=$5,detail=$6,year=$7,tags=$8::jsonb,accent=$9,featured=$10,image_url=$11,github_url=$12,live_url=$13,updated_at=NOW() WHERE id=$1 RETURNING *`, [project.id, project.title, project.category, project.eyebrow, project.description, project.detail, project.year, JSON.stringify(project.tags), project.accent, project.featured, project.image, project.githubUrl, project.liveUrl]); res.json(projectFromRow(result.rows[0])); } catch (error) { console.error(error); res.status(500).json({ ok: false, message: 'Could not update project.' }); } });
+app.delete('/api/admin/projects/:id', auth, async (req, res) => { const pool = await requireDb(res); if (!pool) return; try { const result = await pool.query('DELETE FROM projects WHERE id = $1', [req.params.id]); if (!result.rowCount) { res.status(404).json({ ok: false, message: 'Project not found.' }); return; } res.json({ ok: true }); } catch (error) { console.error(error); res.status(500).json({ ok: false, message: 'Could not delete project.' }); } });
+app.get('/api/admin/skills', auth, async (_req, res) => { const pool = await requireDb(res); if (!pool) return; try { const result = await pool.query('SELECT * FROM skills ORDER BY sort_order ASC, created_at DESC'); res.json(result.rows.map(skillFromRow)); } catch (error) { console.error(error); res.status(500).json({ ok: false, message: 'Could not load skills.' }); } });
+app.post('/api/admin/skills', auth, async (req, res) => { const pool = await requireDb(res); if (!pool) return; if (!req.body?.name || typeof req.body.name !== 'string') { res.status(400).json({ ok: false, message: 'Skill name is required.' }); return; } const skill = cleanSkill(req.body); try { const result = await pool.query(`INSERT INTO skills (id,name,note,level,color,icon,sort_order) VALUES ($1,$2,$3,$4,$5,$6,(SELECT COALESCE(MIN(sort_order),0)-1 FROM skills)) RETURNING *`, [skill.id, skill.name, skill.note, skill.level, skill.color, skill.icon]); res.status(201).json(skillFromRow(result.rows[0])); } catch (error) { console.error(error); res.status(500).json({ ok: false, message: 'Could not create skill.' }); } });
+app.put('/api/admin/skills/:id', auth, async (req, res) => { const pool = await requireDb(res); if (!pool) return; try { const current = await pool.query('SELECT * FROM skills WHERE id = $1', [req.params.id]); if (!current.rowCount) { res.status(404).json({ ok: false, message: 'Skill not found.' }); return; } const skill = cleanSkill({ ...skillFromRow(current.rows[0]), ...req.body, id: req.params.id }); const result = await pool.query(`UPDATE skills SET name=$2,note=$3,level=$4,color=$5,icon=$6,updated_at=NOW() WHERE id=$1 RETURNING *`, [skill.id, skill.name, skill.note, skill.level, skill.color, skill.icon]); res.json(skillFromRow(result.rows[0])); } catch (error) { console.error(error); res.status(500).json({ ok: false, message: 'Could not update skill.' }); } });
+app.delete('/api/admin/skills/:id', auth, async (req, res) => { const pool = await requireDb(res); if (!pool) return; try { const result = await pool.query('DELETE FROM skills WHERE id = $1', [req.params.id]); if (!result.rowCount) { res.status(404).json({ ok: false, message: 'Skill not found.' }); return; } res.json({ ok: true }); } catch (error) { console.error(error); res.status(500).json({ ok: false, message: 'Could not delete skill.' }); } });
+app.post('/api/admin/experiences', auth, (req, res) => { const content = readContent(); const item = cleanExperience(req.body); content.experiences.unshift(item); writeContent(content); res.status(201).json(item); });
+app.put('/api/admin/experiences/:id', auth, (req, res) => { const content = readContent(); const index = content.experiences.findIndex((item) => item.id === req.params.id); if (index < 0) { res.status(404).json({ message: 'Experience not found.' }); return; } content.experiences[index] = cleanExperience({ ...content.experiences[index], ...req.body, id: req.params.id }); writeContent(content); res.json(content.experiences[index]); });
+app.delete('/api/admin/experiences/:id', auth, (req, res) => { const content = readContent(); content.experiences = content.experiences.filter((item) => item.id !== req.params.id); writeContent(content); res.json({ ok: true }); });
+app.post('/api/admin/education', auth, (req, res) => { const content = readContent(); const item = cleanEducation(req.body); content.education.unshift(item); writeContent(content); res.status(201).json(item); });
+app.put('/api/admin/education/:id', auth, (req, res) => { const content = readContent(); const index = content.education.findIndex((item) => item.id === req.params.id); if (index < 0) { res.status(404).json({ message: 'Education entry not found.' }); return; } content.education[index] = cleanEducation({ ...content.education[index], ...req.body, id: req.params.id }); writeContent(content); res.json(content.education[index]); });
+app.delete('/api/admin/education/:id', auth, (req, res) => { const content = readContent(); content.education = content.education.filter((item) => item.id !== req.params.id); writeContent(content); res.json({ ok: true }); });
+app.post('/api/admin/certificates', auth, (req, res) => { const content = readContent(); const item = cleanCertificate(req.body); content.certificates.unshift(item); writeContent(content); res.status(201).json(item); });
+app.put('/api/admin/certificates/:id', auth, (req, res) => { const content = readContent(); const index = content.certificates.findIndex((item) => item.id === req.params.id); if (index < 0) { res.status(404).json({ message: 'Certificate not found.' }); return; } content.certificates[index] = cleanCertificate({ ...content.certificates[index], ...req.body, id: req.params.id }); writeContent(content); res.json(content.certificates[index]); });
+app.delete('/api/admin/certificates/:id', auth, (req, res) => { const content = readContent(); content.certificates = content.certificates.filter((item) => item.id !== req.params.id); writeContent(content); res.json({ ok: true }); });
+
+const publicDir = path.resolve(__dirname, '../dist');
+app.use(express.static(publicDir));
+app.get('*', (_req, res) => res.sendFile(path.join(publicDir, 'index.html')));
+app.listen(port, '0.0.0.0', () => console.log(`Alsabri API listening on http://0.0.0.0:${port}`));
