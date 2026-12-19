@@ -56,6 +56,53 @@ function token(): string {
   const signature = crypto.createHmac('sha256', adminPassword).update(payload).digest('base64url');
   return `${payload}.${signature}`;
 }
+async function sendContactNotification(message: { fullName: string; email: string; subject: string; text: string }): Promise<boolean> {
+  if (!db) return false;
+  await db.query(`CREATE TABLE IF NOT EXISTS gmail_settings (
+    id SMALLINT PRIMARY KEY DEFAULT 1 CHECK (id = 1),
+    refresh_token TEXT NOT NULL DEFAULT '',
+    account_email TEXT NOT NULL DEFAULT '',
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+  )`);
+  const gmailResult = await db.query('SELECT refresh_token,account_email FROM gmail_settings WHERE id = 1');
+  const gmail = gmailResult.rows[0];
+  const refreshToken = String(gmail?.refresh_token ?? '').trim();
+  const fromEmail = String(gmail?.account_email ?? process.env.GMAIL_FROM_EMAIL ?? '').trim();
+  const clientId = process.env.GOOGLE_CLIENT_ID;
+  const clientSecret = process.env.GOOGLE_CLIENT_SECRET;
+  if (!refreshToken || !fromEmail || !clientId || !clientSecret) return false;
+
+  const tokenResponse = await fetch('https://oauth2.googleapis.com/token', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+    body: new URLSearchParams({ client_id: clientId, client_secret: clientSecret, refresh_token: refreshToken, grant_type: 'refresh_token' }),
+  });
+  const tokenBody = await tokenResponse.json() as { access_token?: string; error_description?: string };
+  if (!tokenResponse.ok || !tokenBody.access_token) throw new Error(tokenBody.error_description ?? 'Could not authorize Gmail.');
+
+  const safeSubject = message.subject.replace(/[\r\n]+/g, ' ').trim();
+  const mailSubject = `New portfolio message: ${safeSubject}`;
+  const mime = [
+    `From: ${fromEmail}`,
+    `To: ${fromEmail}`,
+    `Subject: =?UTF-8?B?${Buffer.from(mailSubject).toString('base64')}?=`,
+    'Content-Type: text/plain; charset=UTF-8',
+    'MIME-Version: 1.0',
+    '',
+    `From: ${message.fullName} <${message.email}>`,
+    `Subject: ${safeSubject}`,
+    '',
+    message.text,
+  ].join('\r\n');
+  const sendResponse = await fetch('https://gmail.googleapis.com/gmail/v1/users/me/messages/send', {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${tokenBody.access_token}`, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ raw: Buffer.from(mime).toString('base64url') }),
+  });
+  const sendBody = await sendResponse.json() as { error?: { message?: string } };
+  if (!sendResponse.ok) throw new Error(sendBody.error?.message ?? 'Gmail rejected the notification.');
+  return true;
+}
 function auth(req: Request, res: Response, next: NextFunction) {
   const value = req.headers.cookie?.match(/alsabri_admin=([^;]+)/)?.[1];
   if (!value || !value.includes('.')) {
@@ -192,7 +239,18 @@ app.post('/api/contact', async (req, res) => {
       'INSERT INTO contact_messages (id, full_name, email, subject, message) VALUES ($1,$2,$3,$4,$5)',
       [id, String(fullName).trim(), emailText, String(subject).trim(), String(message).trim()],
     );
-    res.status(202).json({ ok: true, message: 'Message received and saved.', id });
+    let emailSent = false;
+    try {
+      emailSent = await sendContactNotification({
+        fullName: String(fullName).trim(),
+        email: emailText,
+        subject: String(subject).trim(),
+        text: String(message).trim(),
+      });
+    } catch (error) {
+      console.error('Could not send contact notification:', error);
+    }
+    res.status(202).json({ ok: true, emailSent, message: 'Message received and saved.', id });
   } catch (error) {
     console.error(error);
     res.status(500).json({ ok: false, message: 'Could not save the message.' });
@@ -294,58 +352,6 @@ app.get('/api/admin/gmail/callback', auth, async (req, res) => {
   } catch (error) {
     console.error(error);
     res.status(500).send('Could not complete Gmail connection.');
-  }
-});
-app.post('/api/admin/messages/:id/reply', auth, async (req, res) => {
-  if (!db) { res.status(503).json({ ok: false, message: 'PostgreSQL is not configured.' }); return; }
-  const body = req.body as { text?: unknown };
-  const replyText = String(body.text ?? '').trim();
-  if (!replyText) { res.status(400).json({ ok: false, message: 'Reply text is required.' }); return; }
-  try {
-    const messageResult = await db.query('SELECT id,full_name,email,subject FROM contact_messages WHERE id = $1', [req.params.id]);
-    if (!messageResult.rows[0]) { res.status(404).json({ ok: false, message: 'Contact message not found.' }); return; }
-    const original = messageResult.rows[0];
-    const gmailResult = await db.query('SELECT refresh_token,account_email FROM gmail_settings WHERE id = 1');
-    const gmail = gmailResult.rows[0];
-    const refreshToken = String(gmail?.refresh_token ?? process.env.GMAIL_REFRESH_TOKEN ?? '').trim();
-    const fromEmail = String(gmail?.account_email ?? process.env.GMAIL_FROM_EMAIL ?? 'eng.moham.20@gmail.com').trim();
-    const clientId = process.env.GOOGLE_CLIENT_ID;
-    const clientSecret = process.env.GOOGLE_CLIENT_SECRET;
-    if (!refreshToken || !clientId || !clientSecret) { res.status(503).json({ ok: false, message: 'Gmail is not connected. Connect Gmail from the inbox.' }); return; }
-    const tokenResponse = await fetch('https://oauth2.googleapis.com/token', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-      body: new URLSearchParams({ client_id: clientId, client_secret: clientSecret, refresh_token: refreshToken, grant_type: 'refresh_token' }),
-    });
-    const tokenBody = await tokenResponse.json() as { access_token?: string; error_description?: string };
-    if (!tokenResponse.ok || !tokenBody.access_token) { res.status(502).json({ ok: false, message: tokenBody.error_description ?? 'Could not authorize Gmail.' }); return; }
-    const subject = String(original.subject).startsWith('Re:') ? String(original.subject) : `Re: ${String(original.subject)}`;
-    const mime = [
-      `From: ${fromEmail}`,
-      `To: ${String(original.email)}`,
-      `Subject: ${subject}`,
-      'Content-Type: text/plain; charset=UTF-8',
-      'MIME-Version: 1.0',
-      '',
-      replyText,
-    ].join('\r\n');
-    const encoded = Buffer.from(mime).toString('base64url');
-    const sendResponse = await fetch('https://gmail.googleapis.com/gmail/v1/users/me/messages/send', {
-      method: 'POST',
-      headers: { Authorization: `Bearer ${tokenBody.access_token}`, 'Content-Type': 'application/json' },
-      body: JSON.stringify({ raw: encoded }),
-    });
-    const sendBody = await sendResponse.json() as { id?: string; error?: { message?: string } };
-    if (!sendResponse.ok) { res.status(502).json({ ok: false, message: sendBody.error?.message ?? 'Gmail rejected the reply.' }); return; }
-    await db.query(`CREATE TABLE IF NOT EXISTS contact_replies (
-      id TEXT PRIMARY KEY,message_id TEXT NOT NULL,to_email TEXT NOT NULL,subject TEXT NOT NULL,body TEXT NOT NULL,gmail_message_id TEXT NOT NULL DEFAULT '',created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
-    )`);
-    await db.query('INSERT INTO contact_replies (id,message_id,to_email,subject,body,gmail_message_id) VALUES ($1,$2,$3,$4,$5,$6)',
-      [crypto.randomUUID(), String(original.id), String(original.email), subject, replyText, String(sendBody.id ?? '')]);
-    res.json({ ok: true, gmailMessageId: sendBody.id });
-  } catch (error) {
-    console.error(error);
-    res.status(500).json({ ok: false, message: 'Could not send the Gmail reply.' });
   }
 });
 app.delete('/api/admin/messages/:id', auth, async (req, res) => {
