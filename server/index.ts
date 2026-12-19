@@ -212,6 +212,16 @@ app.get('/api/admin/messages', auth, async (_req, res) => {
     res.status(500).json({ ok: false, message: 'Could not load messages.' });
   }
 });
+app.delete('/api/admin/messages/:id', auth, async (req, res) => {
+  if (!db) { res.status(503).json({ ok: false, message: 'PostgreSQL is not configured.' }); return; }
+  try {
+    await db.query('DELETE FROM contact_messages WHERE id = $1', [req.params.id]);
+    res.json({ ok: true });
+  } catch (error) {
+    console.error(error);
+    res.status(500).json({ ok: false, message: 'Could not delete the message.' });
+  }
+});
 app.put('/api/admin/profile', auth, async (req, res) => {
   const pool = await requireDb(res);
   if (!pool) return;
