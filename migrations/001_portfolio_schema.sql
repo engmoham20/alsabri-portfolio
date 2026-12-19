@@ -99,6 +99,23 @@ CREATE TABLE IF NOT EXISTS contact_messages (
   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 
+CREATE TABLE IF NOT EXISTS gmail_settings (
+  id SMALLINT PRIMARY KEY DEFAULT 1 CHECK (id = 1),
+  refresh_token TEXT NOT NULL DEFAULT '',
+  account_email TEXT NOT NULL DEFAULT '',
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE TABLE IF NOT EXISTS contact_replies (
+  id TEXT PRIMARY KEY,
+  message_id TEXT NOT NULL REFERENCES contact_messages(id) ON DELETE CASCADE,
+  to_email TEXT NOT NULL,
+  subject TEXT NOT NULL,
+  body TEXT NOT NULL,
+  gmail_message_id TEXT NOT NULL DEFAULT '',
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
 CREATE INDEX IF NOT EXISTS projects_sort_order_idx ON projects (sort_order, created_at);
 CREATE INDEX IF NOT EXISTS skills_sort_order_idx ON skills (sort_order, created_at);
 CREATE INDEX IF NOT EXISTS experiences_sort_order_idx ON experiences (sort_order, created_at);
