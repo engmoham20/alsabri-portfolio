@@ -13,7 +13,7 @@ type Skill = { id: string; name: string; note: string; level: number; color: str
 type Experience = { id: string; title: string; company: string; employmentType: string; startDate: string; endDate: string; description: string; achievements: string[]; technologies: string[]; current: boolean };
 type Education = { id: string; institution: string; degree: string; field: string; startDate: string; endDate: string; coursework: string; training: string };
 type Certificate = { id: string; title: string; issuer: string; issueDate: string; description: string; verificationUrl: string; image?: string };
-type Content = { profile: { name: string; roles: string[]; bio: string; email: string; phone: string; github: string; linkedin: string; whatsapp: string; cvUrl: string }; projects: Project[]; skills: Skill[]; experiences: Experience[]; education: Education[]; certificates: Certificate[] };
+type Content = { profile: { name: string; roles: string[]; bio: string; email: string; phone: string; github: string; linkedin: string; whatsapp: string; cvUrl: string; imageUrl: string }; projects: Project[]; skills: Skill[]; experiences: Experience[]; education: Education[]; certificates: Certificate[] };
 const app = express();
 const port = Number(process.env.API_PORT ?? (process.env.NODE_ENV === 'production' ? process.env.PORT : undefined) ?? 4000);
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -24,7 +24,7 @@ const adminPassword = process.env.ADMIN_PASSWORD ?? 'Admin@2026!';
 const db = process.env.DATABASE_URL ? new Pool({ connectionString: process.env.DATABASE_URL, ssl: process.env.DATABASE_SSL === 'false' ? false : { rejectUnauthorized: false } }) : null;
 
 const fallbackContent: Content = {
-  profile: { name: 'Mohammed Ahmed Alsabri', roles: ['IT Engineer', 'Flutter Developer', 'Web Developer', 'Software Developer'], bio: 'I design and build software that earns its place in the workflow — from thoughtful mobile products to dependable web systems.', email: 'demo@example.com', phone: '+000 000 0000', github: 'https://github.com/', linkedin: 'https://linkedin.com/', whatsapp: 'https://wa.me/0000000000', cvUrl: '' },
+  profile: { name: 'Mohammed Ahmed Alsabri', roles: ['IT Engineer', 'Flutter Developer', 'Web Developer', 'Software Developer'], bio: 'I design and build software that earns its place in the workflow — from thoughtful mobile products to dependable web systems.', email: 'demo@example.com', phone: '+000 000 0000', github: 'https://github.com/', linkedin: 'https://linkedin.com/', whatsapp: 'https://wa.me/0000000000', cvUrl: '', imageUrl: '' },
   projects: [
     { id: 'pulseboard', title: 'Pulseboard', eyebrow: 'Demo case study · 01', category: 'Web applications', description: 'A calm operational dashboard concept for teams that need signal, not noise.', detail: 'Pulseboard explores how a complex data surface can feel legible in a few seconds.', year: '2025', tags: ['React', 'TypeScript', 'Data UX'], accent: '#39d7ff', featured: true, image: '', githubUrl: 'https://github.com/', liveUrl: '' },
     { id: 'fieldnote', title: 'Fieldnote', eyebrow: 'Demo case study · 02', category: 'Mobile applications', description: 'A mobile workflow for capturing on-site notes, photos, and follow-up tasks.', detail: 'Fieldnote translates a messy field workflow into a focused sequence.', year: '2024', tags: ['Flutter', 'Mobile UX', 'Offline-first'], accent: '#a78bfa', image: '', githubUrl: 'https://github.com/', liveUrl: '' },
@@ -86,7 +86,26 @@ function cleanEducation(input: Partial<Education>): Education { return { id: Str
 function cleanCertificate(input: Partial<Certificate>): Certificate { return { id: String(input.id ?? crypto.randomUUID()), title: String(input.title ?? 'New certificate'), issuer: String(input.issuer ?? ''), issueDate: String(input.issueDate ?? ''), description: String(input.description ?? ''), verificationUrl: String(input.verificationUrl ?? ''), image: String(input.image ?? '') }; }
 function projectFromRow(row: Record<string, unknown>): Project { return { id: String(row.id), title: String(row.title), category: String(row.category), eyebrow: String(row.eyebrow), description: String(row.description), detail: String(row.detail), year: String(row.year), tags: Array.isArray(row.tags) ? row.tags.map(String) : [], accent: String(row.accent), featured: Boolean(row.featured), image: String(row.image_url ?? ''), githubUrl: String(row.github_url ?? ''), liveUrl: String(row.live_url ?? '') }; }
 function skillFromRow(row: Record<string, unknown>): Skill { return { id: String(row.id), name: String(row.name), note: String(row.note), level: Number(row.level), color: String(row.color), icon: String(row.icon) }; }
+function experienceFromRow(row: Record<string, unknown>): Experience {
+  return { id: String(row.id), title: String(row.title), company: String(row.company), employmentType: String(row.employment_type), startDate: String(row.start_date), endDate: String(row.end_date), description: String(row.description), achievements: Array.isArray(row.achievements) ? row.achievements.map(String) : [], technologies: Array.isArray(row.technologies) ? row.technologies.map(String) : [], current: Boolean(row.current) };
+}
+function educationFromRow(row: Record<string, unknown>): Education {
+  return { id: String(row.id), institution: String(row.institution), degree: String(row.degree), field: String(row.field), startDate: String(row.start_date), endDate: String(row.end_date), coursework: String(row.coursework), training: String(row.training) };
+}
+function certificateFromRow(row: Record<string, unknown>): Certificate {
+  return { id: String(row.id), title: String(row.title), issuer: String(row.issuer), issueDate: String(row.issue_date), description: String(row.description), verificationUrl: String(row.verification_url), image: String(row.image_url ?? '') };
+}
 async function requireDb(res: Response): Promise<Pool | null> { if (!db) { res.status(503).json({ ok: false, message: 'PostgreSQL is not configured. Set DATABASE_URL first.' }); return null; } return db; }
+function validUrl(value: unknown): boolean {
+  const text = String(value ?? '').trim();
+  if (!text) return true;
+  try {
+    const url = new URL(text);
+    return url.protocol === 'https:' || url.protocol === 'http:';
+  } catch {
+    return false;
+  }
+}
 
 app.use(helmet({ contentSecurityPolicy: false }));
 app.use(cors({ origin: true, credentials: true }));
@@ -94,14 +113,92 @@ app.use(express.json({ limit: '8mb' }));
 app.use(rateLimit({ windowMs: 60_000, limit: 120, standardHeaders: true, legacyHeaders: false }));
 
 app.get('/api/health', (_req, res) => res.json({ ok: true, service: 'alsabri-api', timestamp: new Date().toISOString() }));
-app.get('/api/content', async (_req, res) => { const content = readContent(); if (!db) { res.json(content); return; } try { const [projects, skills] = await Promise.all([db.query('SELECT * FROM projects ORDER BY sort_order ASC, created_at DESC'), db.query('SELECT * FROM skills ORDER BY sort_order ASC, created_at DESC')]); res.json({ ...content, projects: projects.rows.map(projectFromRow), skills: skills.rows.map(skillFromRow) }); } catch (error) { console.error(error); res.status(500).json({ ok: false, message: 'Could not load database content.' }); } });
-app.get('/api/profile', (_req, res) => res.json(readContent().profile));
+app.get('/api/content', async (_req, res) => {
+  const content = readContent();
+  if (!db) { res.json(content); return; }
+  try {
+    const [profile, projects, skills, experiences, education, certificates] = await Promise.all([
+      db.query('SELECT * FROM profiles WHERE id = 1'),
+      db.query('SELECT * FROM projects ORDER BY sort_order ASC, created_at DESC'),
+      db.query('SELECT * FROM skills ORDER BY sort_order ASC, created_at DESC'),
+      db.query('SELECT * FROM experiences ORDER BY sort_order ASC, created_at DESC'),
+      db.query('SELECT * FROM education ORDER BY sort_order ASC, created_at DESC'),
+      db.query('SELECT * FROM certificates ORDER BY sort_order ASC, created_at DESC'),
+    ]);
+    const row = profile.rows[0];
+    const dbProfile = row ? {
+      name: String(row.name ?? content.profile.name),
+      roles: Array.isArray(row.roles) ? row.roles.map(String) : content.profile.roles,
+      bio: String(row.bio ?? content.profile.bio),
+      email: String(row.email ?? content.profile.email),
+      phone: String(row.phone ?? content.profile.phone),
+      github: String(row.github_url ?? content.profile.github),
+      linkedin: String(row.linkedin_url ?? content.profile.linkedin),
+      whatsapp: String(row.whatsapp_url ?? content.profile.whatsapp),
+      cvUrl: String(row.cv_url ?? content.profile.cvUrl),
+      imageUrl: String(row.photo_url ?? content.profile.imageUrl ?? ''),
+    } : content.profile;
+    res.json({
+      profile: dbProfile,
+      projects: projects.rows.map(projectFromRow),
+      skills: skills.rows.map(skillFromRow),
+      experiences: experiences.rows.map(experienceFromRow),
+      education: education.rows.map(educationFromRow),
+      certificates: certificates.rows.map(certificateFromRow),
+    });
+  } catch (error) {
+    console.error(error);
+    res.status(500).json({ ok: false, message: 'Could not load database content.' });
+  }
+});
+app.get('/api/profile', async (_req, res) => {
+  if (!db) { res.json(readContent().profile); return; }
+  try {
+    const result = await db.query('SELECT * FROM profiles WHERE id = 1');
+    res.json(result.rows[0] ?? readContent().profile);
+  } catch (error) {
+    console.error(error);
+    res.status(500).json({ ok: false, message: 'Could not load profile.' });
+  }
+});
 app.post('/api/contact', (req, res) => { const { fullName, email, subject, message } = req.body as Record<string, unknown>; if (![fullName, email, subject, message].every((value) => typeof value === 'string' && value.trim().length > 0)) { res.status(400).json({ ok: false, message: 'Please complete every field.' }); return; } res.status(202).json({ ok: true, message: 'Message received.' }); });
 
 app.post('/api/admin/login', (req, res) => { const { username, password } = req.body as Record<string, unknown>; if (username !== adminUsername || password !== adminPassword) { res.status(401).json({ ok: false, message: 'Invalid username or password.' }); return; } const sessionToken = token(); res.cookie('alsabri_admin', sessionToken, { httpOnly: true, sameSite: 'none', secure: true, maxAge: 8 * 60 * 60 * 1000 }); res.json({ ok: true, username: adminUsername }); });
 app.post('/api/admin/logout', auth, (_req, res) => { res.clearCookie('alsabri_admin', { httpOnly: true, sameSite: 'none', secure: true }); res.json({ ok: true }); });
 app.get('/api/admin/me', auth, (req, res) => res.json({ ok: true, username: (req as Request & { admin?: string }).admin }));
-app.put('/api/admin/profile', auth, (req, res) => { const content = readContent(); content.profile = { ...content.profile, ...req.body }; writeContent(content); res.json(content.profile); });
+app.put('/api/admin/profile', auth, async (req, res) => {
+  const pool = await requireDb(res);
+  if (!pool) return;
+  const body = req.body as Partial<{ name: string; roles: string[]; bio: string; email: string; phone: string; github: string; linkedin: string; whatsapp: string; cvUrl: string; imageUrl: string }>;
+  const current = await pool.query('SELECT * FROM profiles WHERE id = 1');
+  const existing = current.rows[0];
+  const profile = {
+    name: String(body.name ?? existing?.name ?? '').trim(),
+    roles: Array.isArray(body.roles) ? body.roles.map(String) : (Array.isArray(existing?.roles) ? existing.roles : []),
+    bio: String(body.bio ?? existing?.bio ?? '').trim(),
+    email: String(body.email ?? existing?.email ?? '').trim(),
+    phone: String(body.phone ?? existing?.phone ?? '').trim(),
+    github: String(body.github ?? existing?.github_url ?? '').trim(),
+    linkedin: String(body.linkedin ?? existing?.linkedin_url ?? '').trim(),
+    whatsapp: String(body.whatsapp ?? existing?.whatsapp_url ?? '').trim(),
+    cvUrl: String(body.cvUrl ?? existing?.cv_url ?? '').trim(),
+    imageUrl: String(body.imageUrl ?? existing?.photo_url ?? '').trim(),
+  };
+  if (!profile.name) { res.status(400).json({ ok: false, message: 'Full name is required.' }); return; }
+  for (const [label, value] of [['Profile photo', profile.imageUrl], ['CV', profile.cvUrl], ['GitHub', profile.github], ['LinkedIn', profile.linkedin], ['WhatsApp', profile.whatsapp]] as const) {
+    if (!validUrl(value)) { res.status(400).json({ ok: false, message: `${label} must be a valid HTTP or HTTPS URL.` }); return; }
+  }
+  try {
+    await pool.query(`INSERT INTO profiles (id,name,roles,bio,email,phone,github_url,linkedin_url,whatsapp_url,cv_url,photo_url,updated_at)
+      VALUES (1,$1,$2::jsonb,$3,$4,$5,$6,$7,$8,$9,$10,NOW())
+      ON CONFLICT (id) DO UPDATE SET name=EXCLUDED.name,roles=EXCLUDED.roles,bio=EXCLUDED.bio,email=EXCLUDED.email,phone=EXCLUDED.phone,github_url=EXCLUDED.github_url,linkedin_url=EXCLUDED.linkedin_url,whatsapp_url=EXCLUDED.whatsapp_url,cv_url=EXCLUDED.cv_url,photo_url=EXCLUDED.photo_url,updated_at=NOW()`,
+      [profile.name, JSON.stringify(profile.roles), profile.bio, profile.email, profile.phone, profile.github, profile.linkedin, profile.whatsapp, profile.cvUrl, profile.imageUrl]);
+    res.json(profile);
+  } catch (error) {
+    console.error(error);
+    res.status(500).json({ ok: false, message: 'Could not save profile to Neon PostgreSQL.' });
+  }
+});
 app.get('/api/admin/projects', auth, async (_req, res) => { const pool = await requireDb(res); if (!pool) return; try { const result = await pool.query('SELECT * FROM projects ORDER BY sort_order ASC, created_at DESC'); res.json(result.rows.map(projectFromRow)); } catch (error) { console.error(error); res.status(500).json({ ok: false, message: 'Could not load projects.' }); } });
 app.post('/api/admin/projects', auth, async (req, res) => { const pool = await requireDb(res); if (!pool) return; if (!req.body?.title || typeof req.body.title !== 'string') { res.status(400).json({ ok: false, message: 'Project title is required.' }); return; } const project = cleanProject(req.body); try { const result = await pool.query(`INSERT INTO projects (id,title,category,eyebrow,description,detail,year,tags,accent,featured,image_url,github_url,live_url,sort_order) VALUES ($1,$2,$3,$4,$5,$6,$7,$8::jsonb,$9,$10,$11,$12,$13,(SELECT COALESCE(MIN(sort_order),0)-1 FROM projects)) RETURNING *`, [project.id, project.title, project.category, project.eyebrow, project.description, project.detail, project.year, JSON.stringify(project.tags), project.accent, project.featured, project.image, project.githubUrl, project.liveUrl]); res.status(201).json(projectFromRow(result.rows[0])); } catch (error) { console.error(error); res.status(500).json({ ok: false, message: 'Could not create project.' }); } });
 app.put('/api/admin/projects/:id', auth, async (req, res) => { const pool = await requireDb(res); if (!pool) return; try { const current = await pool.query('SELECT * FROM projects WHERE id = $1', [req.params.id]); if (!current.rowCount) { res.status(404).json({ ok: false, message: 'Project not found.' }); return; } const project = cleanProject({ ...projectFromRow(current.rows[0]), ...req.body, id: req.params.id }); const result = await pool.query(`UPDATE projects SET title=$2,category=$3,eyebrow=$4,description=$5,detail=$6,year=$7,tags=$8::jsonb,accent=$9,featured=$10,image_url=$11,github_url=$12,live_url=$13,updated_at=NOW() WHERE id=$1 RETURNING *`, [project.id, project.title, project.category, project.eyebrow, project.description, project.detail, project.year, JSON.stringify(project.tags), project.accent, project.featured, project.image, project.githubUrl, project.liveUrl]); res.json(projectFromRow(result.rows[0])); } catch (error) { console.error(error); res.status(500).json({ ok: false, message: 'Could not update project.' }); } });
