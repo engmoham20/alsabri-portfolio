@@ -99,13 +99,6 @@ CREATE TABLE IF NOT EXISTS contact_messages (
   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 
-CREATE TABLE IF NOT EXISTS gmail_settings (
-  id SMALLINT PRIMARY KEY DEFAULT 1 CHECK (id = 1),
-  refresh_token TEXT NOT NULL DEFAULT '',
-  account_email TEXT NOT NULL DEFAULT '',
-  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
-);
-
 CREATE INDEX IF NOT EXISTS projects_sort_order_idx ON projects (sort_order, created_at);
 CREATE INDEX IF NOT EXISTS skills_sort_order_idx ON skills (sort_order, created_at);
 CREATE INDEX IF NOT EXISTS experiences_sort_order_idx ON experiences (sort_order, created_at);

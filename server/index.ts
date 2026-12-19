@@ -56,53 +56,6 @@ function token(): string {
   const signature = crypto.createHmac('sha256', adminPassword).update(payload).digest('base64url');
   return `${payload}.${signature}`;
 }
-async function sendContactNotification(message: { fullName: string; email: string; subject: string; text: string }): Promise<boolean> {
-  if (!db) return false;
-  await db.query(`CREATE TABLE IF NOT EXISTS gmail_settings (
-    id SMALLINT PRIMARY KEY DEFAULT 1 CHECK (id = 1),
-    refresh_token TEXT NOT NULL DEFAULT '',
-    account_email TEXT NOT NULL DEFAULT '',
-    updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
-  )`);
-  const gmailResult = await db.query('SELECT refresh_token,account_email FROM gmail_settings WHERE id = 1');
-  const gmail = gmailResult.rows[0];
-  const refreshToken = String(gmail?.refresh_token ?? '').trim();
-  const fromEmail = String(gmail?.account_email ?? process.env.GMAIL_FROM_EMAIL ?? '').trim();
-  const clientId = process.env.GOOGLE_CLIENT_ID;
-  const clientSecret = process.env.GOOGLE_CLIENT_SECRET;
-  if (!refreshToken || !fromEmail || !clientId || !clientSecret) return false;
-
-  const tokenResponse = await fetch('https://oauth2.googleapis.com/token', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-    body: new URLSearchParams({ client_id: clientId, client_secret: clientSecret, refresh_token: refreshToken, grant_type: 'refresh_token' }),
-  });
-  const tokenBody = await tokenResponse.json() as { access_token?: string; error_description?: string };
-  if (!tokenResponse.ok || !tokenBody.access_token) throw new Error(tokenBody.error_description ?? 'Could not authorize Gmail.');
-
-  const safeSubject = message.subject.replace(/[\r\n]+/g, ' ').trim();
-  const mailSubject = `New portfolio message: ${safeSubject}`;
-  const mime = [
-    `From: ${fromEmail}`,
-    `To: ${fromEmail}`,
-    `Subject: =?UTF-8?B?${Buffer.from(mailSubject).toString('base64')}?=`,
-    'Content-Type: text/plain; charset=UTF-8',
-    'MIME-Version: 1.0',
-    '',
-    `From: ${message.fullName} <${message.email}>`,
-    `Subject: ${safeSubject}`,
-    '',
-    message.text,
-  ].join('\r\n');
-  const sendResponse = await fetch('https://gmail.googleapis.com/gmail/v1/users/me/messages/send', {
-    method: 'POST',
-    headers: { Authorization: `Bearer ${tokenBody.access_token}`, 'Content-Type': 'application/json' },
-    body: JSON.stringify({ raw: Buffer.from(mime).toString('base64url') }),
-  });
-  const sendBody = await sendResponse.json() as { error?: { message?: string } };
-  if (!sendResponse.ok) throw new Error(sendBody.error?.message ?? 'Gmail rejected the notification.');
-  return true;
-}
 function auth(req: Request, res: Response, next: NextFunction) {
   const value = req.headers.cookie?.match(/alsabri_admin=([^;]+)/)?.[1];
   if (!value || !value.includes('.')) {
@@ -239,20 +192,7 @@ app.post('/api/contact', async (req, res) => {
       'INSERT INTO contact_messages (id, full_name, email, subject, message) VALUES ($1,$2,$3,$4,$5)',
       [id, String(fullName).trim(), emailText, String(subject).trim(), String(message).trim()],
     );
-    let emailStatus: 'sent' | 'not_configured' | 'failed' = 'not_configured';
-    try {
-      const emailSent = await sendContactNotification({
-        fullName: String(fullName).trim(),
-        email: emailText,
-        subject: String(subject).trim(),
-        text: String(message).trim(),
-      });
-      if (emailSent) emailStatus = 'sent';
-    } catch (error) {
-      console.error('Could not send contact notification:', error);
-      emailStatus = 'failed';
-    }
-    res.status(202).json({ ok: true, emailStatus, message: 'Message received and saved.', id });
+    res.status(202).json({ ok: true, message: 'Message received and saved.', id });
   } catch (error) {
     console.error(error);
     res.status(500).json({ ok: false, message: 'Could not save the message.' });
@@ -270,90 +210,6 @@ app.get('/api/admin/messages', auth, async (_req, res) => {
   } catch (error) {
     console.error(error);
     res.status(500).json({ ok: false, message: 'Could not load messages.' });
-  }
-});
-app.get('/api/admin/gmail/status', auth, async (_req, res) => {
-  if (!db) { res.status(503).json({ ok: false, message: 'PostgreSQL is not configured.' }); return; }
-  try {
-    await db.query(`CREATE TABLE IF NOT EXISTS gmail_settings (
-      id SMALLINT PRIMARY KEY DEFAULT 1 CHECK (id = 1),
-      refresh_token TEXT NOT NULL DEFAULT '',
-      account_email TEXT NOT NULL DEFAULT '',
-      updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
-    )`);
-    const result = await db.query('SELECT account_email,refresh_token FROM gmail_settings WHERE id = 1');
-    const row = result.rows[0];
-    res.json({ connected: Boolean(row?.refresh_token), accountEmail: String(row?.account_email ?? '') });
-  } catch (error) {
-    console.error(error);
-    res.status(500).json({ ok: false, message: 'Could not check Gmail connection.' });
-  }
-});
-function gmailOAuthState(): string {
-  const payload = Buffer.from(JSON.stringify({ expiresAt: Date.now() + 10 * 60 * 1000 })).toString('base64url');
-  const signature = crypto.createHmac('sha256', adminPassword).update(payload).digest('base64url');
-  return `${payload}.${signature}`;
-}
-app.get('/api/admin/gmail/auth', auth, (req, res) => {
-  const clientId = process.env.GOOGLE_CLIENT_ID;
-  if (!clientId) { res.status(503).json({ ok: false, message: 'GOOGLE_CLIENT_ID is not configured.' }); return; }
-  const redirectUri = `${(req.headers['x-forwarded-proto'] ?? 'https')}://${req.headers.host}/api/admin/gmail/callback`;
-  const params = new URLSearchParams({
-    client_id: clientId,
-    redirect_uri: redirectUri,
-    response_type: 'code',
-    scope: 'https://www.googleapis.com/auth/gmail.send https://www.googleapis.com/auth/userinfo.email',
-    access_type: 'offline',
-    prompt: 'consent',
-    include_granted_scopes: 'true',
-    state: gmailOAuthState(),
-  });
-  res.redirect(`https://accounts.google.com/o/oauth2/v2/auth?${params.toString()}`);
-});
-app.get('/api/admin/gmail/callback', auth, async (req, res) => {
-  const clientId = process.env.GOOGLE_CLIENT_ID;
-  const clientSecret = process.env.GOOGLE_CLIENT_SECRET;
-  if (!clientId || !clientSecret || !db) {
-    res.status(503).json({ ok: false, message: 'Gmail OAuth is not configured.' });
-    return;
-  }
-  const code = String(req.query.code ?? '');
-  const state = String(req.query.state ?? '');
-  if (!code || !state) { res.status(400).json({ ok: false, message: 'Invalid Gmail OAuth callback.' }); return; }
-  const [payload, signature] = state.split('.');
-  if (!payload || !signature) { res.status(400).json({ ok: false, message: 'Invalid OAuth state.' }); return; }
-  const expected = crypto.createHmac('sha256', adminPassword).update(payload).digest('base64url');
-  const signatureBuffer = Buffer.from(signature);
-  const expectedBuffer = Buffer.from(expected);
-  if (signatureBuffer.length !== expectedBuffer.length || !crypto.timingSafeEqual(signatureBuffer, expectedBuffer)) {
-    res.status(400).json({ ok: false, message: 'Invalid OAuth state.' });
-    return;
-  }
-  try {
-    const stateValue = JSON.parse(Buffer.from(payload, 'base64url').toString('utf8')) as { expiresAt?: number };
-    if (!stateValue.expiresAt || stateValue.expiresAt < Date.now()) { res.status(400).json({ ok: false, message: 'OAuth state expired.' }); return; }
-    const redirectUri = `${(req.headers['x-forwarded-proto'] ?? 'https')}://${req.headers.host}/api/admin/gmail/callback`;
-    const tokenResponse = await fetch('https://oauth2.googleapis.com/token', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-      body: new URLSearchParams({ code, client_id: clientId, client_secret: clientSecret, redirect_uri: redirectUri, grant_type: 'authorization_code' }),
-    });
-    const tokenBody = await tokenResponse.json() as { refresh_token?: string; access_token?: string; error_description?: string };
-    if (!tokenResponse.ok || !tokenBody.refresh_token) {
-      res.status(400).send(`Gmail connection failed: ${tokenBody.error_description ?? 'No refresh token returned.'}`);
-      return;
-    }
-    const profileResponse = await fetch('https://openidconnect.googleapis.com/v1/userinfo', {
-      headers: { Authorization: `Bearer ${tokenBody.access_token}` },
-    });
-    const profileBody = await profileResponse.json() as { email?: string };
-    await db.query(`INSERT INTO gmail_settings (id,refresh_token,account_email,updated_at)
-      VALUES (1,$1,$2,NOW()) ON CONFLICT (id) DO UPDATE SET refresh_token=EXCLUDED.refresh_token,account_email=EXCLUDED.account_email,updated_at=NOW()`,
-      [tokenBody.refresh_token, String(profileBody.email ?? process.env.GMAIL_FROM_EMAIL ?? '')]);
-    res.redirect('/admin');
-  } catch (error) {
-    console.error(error);
-    res.status(500).send('Could not complete Gmail connection.');
   }
 });
 app.delete('/api/admin/messages/:id', auth, async (req, res) => {
