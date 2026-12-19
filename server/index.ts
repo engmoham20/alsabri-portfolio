@@ -14,14 +14,11 @@ type Experience = { id: string; title: string; company: string; employmentType: 
 type Education = { id: string; institution: string; degree: string; field: string; startDate: string; endDate: string; coursework: string; training: string };
 type Certificate = { id: string; title: string; issuer: string; issueDate: string; description: string; verificationUrl: string; image?: string };
 type Content = { profile: { name: string; roles: string[]; bio: string; email: string; phone: string; github: string; linkedin: string; whatsapp: string; cvUrl: string }; projects: Project[]; skills: Skill[]; experiences: Experience[]; education: Education[]; certificates: Certificate[] };
-type Session = { username: string; expiresAt: number };
-
 const app = express();
 const port = Number(process.env.API_PORT ?? (process.env.NODE_ENV === 'production' ? process.env.PORT : undefined) ?? 4000);
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const dataDir = path.resolve(__dirname, '../data');
 const dataFile = path.join(dataDir, 'content.json');
-const sessions = new Map<string, Session>();
 const adminUsername = process.env.ADMIN_USERNAME ?? 'admin';
 const adminPassword = process.env.ADMIN_PASSWORD ?? 'Admin@2026!';
 const db = process.env.DATABASE_URL ? new Pool({ connectionString: process.env.DATABASE_URL, ssl: process.env.DATABASE_SSL === 'false' ? false : { rejectUnauthorized: false } }) : null;
@@ -54,8 +51,34 @@ function readContent(): Content {
   } catch { fs.mkdirSync(dataDir, { recursive: true }); fs.writeFileSync(dataFile, JSON.stringify(fallbackContent, null, 2)); return fallbackContent; }
 }
 function writeContent(content: Content) { fs.mkdirSync(dataDir, { recursive: true }); fs.writeFileSync(dataFile, JSON.stringify(content, null, 2)); }
-function token() { return crypto.randomBytes(32).toString('hex'); }
-function auth(req: Request, res: Response, next: NextFunction) { const value = req.headers.cookie?.match(/alsabri_admin=([^;]+)/)?.[1]; const session = value ? sessions.get(value) : undefined; if (!session || session.expiresAt < Date.now()) { res.status(401).json({ ok: false, message: 'Authentication required.' }); return; } (req as Request & { admin?: string }).admin = session.username; next(); }
+function token(): string {
+  const payload = Buffer.from(JSON.stringify({ username: adminUsername, expiresAt: Date.now() + 8 * 60 * 60 * 1000 })).toString('base64url');
+  const signature = crypto.createHmac('sha256', adminPassword).update(payload).digest('base64url');
+  return `${payload}.${signature}`;
+}
+function auth(req: Request, res: Response, next: NextFunction) {
+  const value = req.headers.cookie?.match(/alsabri_admin=([^;]+)/)?.[1];
+  if (!value || !value.includes('.')) {
+    res.status(401).json({ ok: false, message: 'Authentication required.' });
+    return;
+  }
+  const [payload, signature] = value.split('.', 2);
+  const expected = crypto.createHmac('sha256', adminPassword).update(payload).digest('base64url');
+  const signatureBuffer = Buffer.from(signature);
+  const expectedBuffer = Buffer.from(expected);
+  if (signatureBuffer.length !== expectedBuffer.length || !crypto.timingSafeEqual(signatureBuffer, expectedBuffer)) {
+    res.status(401).json({ ok: false, message: 'Authentication required.' });
+    return;
+  }
+  try {
+    const session = JSON.parse(Buffer.from(payload, 'base64url').toString('utf8')) as { username?: string; expiresAt?: number };
+    if (!session.username || !session.expiresAt || session.expiresAt < Date.now() || session.username !== adminUsername) throw new Error('Invalid session');
+    (req as Request & { admin?: string }).admin = session.username;
+    next();
+  } catch {
+    res.status(401).json({ ok: false, message: 'Authentication required.' });
+  }
+}
 function cleanProject(input: Partial<Project>): Project { return { id: String(input.id ?? crypto.randomUUID()), title: String(input.title ?? 'Untitled project').slice(0, 120), category: String(input.category ?? 'Other'), eyebrow: String(input.eyebrow ?? 'Portfolio project'), description: String(input.description ?? ''), detail: String(input.detail ?? input.description ?? ''), year: String(input.year ?? new Date().getFullYear()), tags: Array.isArray(input.tags) ? input.tags.map(String).slice(0, 12) : [], accent: String(input.accent ?? '#39d7ff'), featured: Boolean(input.featured), image: String(input.image ?? ''), githubUrl: String(input.githubUrl ?? ''), liveUrl: String(input.liveUrl ?? '') }; }
 function cleanSkill(input: Partial<Skill>): Skill { return { id: String(input.id ?? crypto.randomUUID()), name: String(input.name ?? 'New skill').slice(0, 80), note: String(input.note ?? ''), level: Math.max(0, Math.min(100, Number(input.level ?? 50))), color: String(input.color ?? '#39d7ff'), icon: String(input.icon ?? 'code') }; }
 function cleanExperience(input: Partial<Experience>): Experience { return { id: String(input.id ?? crypto.randomUUID()), title: String(input.title ?? 'New position'), company: String(input.company ?? ''), employmentType: String(input.employmentType ?? 'Full-time'), startDate: String(input.startDate ?? ''), endDate: String(input.endDate ?? ''), description: String(input.description ?? ''), achievements: Array.isArray(input.achievements) ? input.achievements.map(String).slice(0, 12) : [], technologies: Array.isArray(input.technologies) ? input.technologies.map(String).slice(0, 20) : [], current: Boolean(input.current) }; }
@@ -75,8 +98,8 @@ app.get('/api/content', async (_req, res) => { const content = readContent(); if
 app.get('/api/profile', (_req, res) => res.json(readContent().profile));
 app.post('/api/contact', (req, res) => { const { fullName, email, subject, message } = req.body as Record<string, unknown>; if (![fullName, email, subject, message].every((value) => typeof value === 'string' && value.trim().length > 0)) { res.status(400).json({ ok: false, message: 'Please complete every field.' }); return; } res.status(202).json({ ok: true, message: 'Message received.' }); });
 
-app.post('/api/admin/login', (req, res) => { const { username, password } = req.body as Record<string, unknown>; if (username !== adminUsername || password !== adminPassword) { res.status(401).json({ ok: false, message: 'Invalid username or password.' }); return; } const sessionToken = token(); sessions.set(sessionToken, { username: adminUsername, expiresAt: Date.now() + 8 * 60 * 60 * 1000 }); res.cookie('alsabri_admin', sessionToken, { httpOnly: true, sameSite: 'none', secure: true, maxAge: 8 * 60 * 60 * 1000 }); res.json({ ok: true, username: adminUsername }); });
-app.post('/api/admin/logout', auth, (req, res) => { const value = req.headers.cookie?.match(/alsabri_admin=([^;]+)/)?.[1]; if (value) sessions.delete(value); res.clearCookie('alsabri_admin', { httpOnly: true, sameSite: 'none', secure: true }); res.json({ ok: true }); });
+app.post('/api/admin/login', (req, res) => { const { username, password } = req.body as Record<string, unknown>; if (username !== adminUsername || password !== adminPassword) { res.status(401).json({ ok: false, message: 'Invalid username or password.' }); return; } const sessionToken = token(); res.cookie('alsabri_admin', sessionToken, { httpOnly: true, sameSite: 'none', secure: true, maxAge: 8 * 60 * 60 * 1000 }); res.json({ ok: true, username: adminUsername }); });
+app.post('/api/admin/logout', auth, (_req, res) => { res.clearCookie('alsabri_admin', { httpOnly: true, sameSite: 'none', secure: true }); res.json({ ok: true }); });
 app.get('/api/admin/me', auth, (req, res) => res.json({ ok: true, username: (req as Request & { admin?: string }).admin }));
 app.put('/api/admin/profile', auth, (req, res) => { const content = readContent(); content.profile = { ...content.profile, ...req.body }; writeContent(content); res.json(content.profile); });
 app.get('/api/admin/projects', auth, async (_req, res) => { const pool = await requireDb(res); if (!pool) return; try { const result = await pool.query('SELECT * FROM projects ORDER BY sort_order ASC, created_at DESC'); res.json(result.rows.map(projectFromRow)); } catch (error) { console.error(error); res.status(500).json({ ok: false, message: 'Could not load projects.' }); } });
@@ -98,6 +121,10 @@ app.put('/api/admin/certificates/:id', auth, (req, res) => { const content = rea
 app.delete('/api/admin/certificates/:id', auth, (req, res) => { const content = readContent(); content.certificates = content.certificates.filter((item) => item.id !== req.params.id); writeContent(content); res.json({ ok: true }); });
 
 const publicDir = path.resolve(__dirname, '../dist');
-app.use(express.static(publicDir));
-app.get('*', (_req, res) => res.sendFile(path.join(publicDir, 'index.html')));
-app.listen(port, '0.0.0.0', () => console.log(`Alsabri API listening on http://0.0.0.0:${port}`));
+if (!process.env.VERCEL) {
+  app.use(express.static(publicDir));
+  app.get('*', (_req, res) => res.sendFile(path.join(publicDir, 'index.html')));
+  app.listen(port, '0.0.0.0', () => console.log(`Alsabri API listening on http://0.0.0.0:${port}`));
+}
+
+export { app };
