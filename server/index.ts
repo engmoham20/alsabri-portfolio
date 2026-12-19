@@ -239,18 +239,20 @@ app.post('/api/contact', async (req, res) => {
       'INSERT INTO contact_messages (id, full_name, email, subject, message) VALUES ($1,$2,$3,$4,$5)',
       [id, String(fullName).trim(), emailText, String(subject).trim(), String(message).trim()],
     );
-    let emailSent = false;
+    let emailStatus: 'sent' | 'not_configured' | 'failed' = 'not_configured';
     try {
-      emailSent = await sendContactNotification({
+      const emailSent = await sendContactNotification({
         fullName: String(fullName).trim(),
         email: emailText,
         subject: String(subject).trim(),
         text: String(message).trim(),
       });
+      if (emailSent) emailStatus = 'sent';
     } catch (error) {
       console.error('Could not send contact notification:', error);
+      emailStatus = 'failed';
     }
-    res.status(202).json({ ok: true, emailSent, message: 'Message received and saved.', id });
+    res.status(202).json({ ok: true, emailStatus, message: 'Message received and saved.', id });
   } catch (error) {
     console.error(error);
     res.status(500).json({ ok: false, message: 'Could not save the message.' });
