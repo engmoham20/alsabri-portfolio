@@ -24,7 +24,7 @@ const adminPassword = process.env.ADMIN_PASSWORD ?? 'Admin@2026!';
 const db = process.env.DATABASE_URL ? new Pool({ connectionString: process.env.DATABASE_URL, ssl: process.env.DATABASE_SSL === 'false' ? false : { rejectUnauthorized: false } }) : null;
 
 const fallbackContent: Content = {
-  profile: { name: 'Mohammed Ahmed Alsabri', roles: ['IT Engineer', 'Flutter Developer', 'Web Developer', 'Software Developer'], bio: 'I design and build software that earns its place in the workflow — from thoughtful mobile products to dependable web systems.', email: 'demo@example.com', phone: '+000 000 0000', github: 'https://github.com/', linkedin: 'https://linkedin.com/', whatsapp: 'https://wa.me/0000000000', cvUrl: '', imageUrl: '' },
+  profile: { name: 'Mohammed Ahmed Alsabri', roles: ['IT Engineer', 'Flutter Developer', 'Web Developer', 'Software Developer'], bio: 'I design and build software that earns its place in the workflow — from thoughtful mobile products to dependable web systems.', email: 'eng.moham.20@gmail.com', phone: '+000 000 0000', github: 'https://github.com/', linkedin: 'https://linkedin.com/', whatsapp: 'https://wa.me/0000000000', cvUrl: '', imageUrl: '' },
   projects: [
     { id: 'pulseboard', title: 'Pulseboard', eyebrow: 'Demo case study · 01', category: 'Web applications', description: 'A calm operational dashboard concept for teams that need signal, not noise.', detail: 'Pulseboard explores how a complex data surface can feel legible in a few seconds.', year: '2025', tags: ['React', 'TypeScript', 'Data UX'], accent: '#39d7ff', featured: true, image: '', githubUrl: 'https://github.com/', liveUrl: '' },
     { id: 'fieldnote', title: 'Fieldnote', eyebrow: 'Demo case study · 02', category: 'Mobile applications', description: 'A mobile workflow for capturing on-site notes, photos, and follow-up tasks.', detail: 'Fieldnote translates a messy field workflow into a focused sequence.', year: '2024', tags: ['Flutter', 'Mobile UX', 'Offline-first'], accent: '#a78bfa', image: '', githubUrl: 'https://github.com/', liveUrl: '' },
@@ -161,11 +161,57 @@ app.get('/api/profile', async (_req, res) => {
     res.status(500).json({ ok: false, message: 'Could not load profile.' });
   }
 });
-app.post('/api/contact', (req, res) => { const { fullName, email, subject, message } = req.body as Record<string, unknown>; if (![fullName, email, subject, message].every((value) => typeof value === 'string' && value.trim().length > 0)) { res.status(400).json({ ok: false, message: 'Please complete every field.' }); return; } res.status(202).json({ ok: true, message: 'Message received.' }); });
+app.post('/api/contact', async (req, res) => {
+  const { fullName, email, subject, message } = req.body as Record<string, unknown>;
+  const values = [fullName, email, subject, message];
+  if (!values.every((value) => typeof value === 'string' && String(value).trim().length > 0)) {
+    res.status(400).json({ ok: false, message: 'Please complete every field.' });
+    return;
+  }
+  const emailText = String(email).trim();
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(emailText)) {
+    res.status(400).json({ ok: false, message: 'Please enter a valid email address.' });
+    return;
+  }
+  if (!db) {
+    res.status(503).json({ ok: false, message: 'Contact storage is not configured.' });
+    return;
+  }
+  try {
+    await db.query(`CREATE TABLE IF NOT EXISTS contact_messages (
+      id TEXT PRIMARY KEY,
+      full_name TEXT NOT NULL,
+      email TEXT NOT NULL,
+      subject TEXT NOT NULL,
+      message TEXT NOT NULL,
+      read_at TIMESTAMPTZ,
+      created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+    )`);
+    const id = crypto.randomUUID();
+    await db.query(
+      'INSERT INTO contact_messages (id, full_name, email, subject, message) VALUES ($1,$2,$3,$4,$5)',
+      [id, String(fullName).trim(), emailText, String(subject).trim(), String(message).trim()],
+    );
+    res.status(202).json({ ok: true, message: 'Message received and saved.', id });
+  } catch (error) {
+    console.error(error);
+    res.status(500).json({ ok: false, message: 'Could not save the message.' });
+  }
+});
 
 app.post('/api/admin/login', (req, res) => { const { username, password } = req.body as Record<string, unknown>; if (username !== adminUsername || password !== adminPassword) { res.status(401).json({ ok: false, message: 'Invalid username or password.' }); return; } const sessionToken = token(); res.cookie('alsabri_admin', sessionToken, { httpOnly: true, sameSite: 'none', secure: true, maxAge: 8 * 60 * 60 * 1000 }); res.json({ ok: true, username: adminUsername }); });
 app.post('/api/admin/logout', auth, (_req, res) => { res.clearCookie('alsabri_admin', { httpOnly: true, sameSite: 'none', secure: true }); res.json({ ok: true }); });
 app.get('/api/admin/me', auth, (req, res) => res.json({ ok: true, username: (req as Request & { admin?: string }).admin }));
+app.get('/api/admin/messages', auth, async (_req, res) => {
+  if (!db) { res.status(503).json({ ok: false, message: 'PostgreSQL is not configured.' }); return; }
+  try {
+    const result = await db.query('SELECT id,full_name,email,subject,message,read_at,created_at FROM contact_messages ORDER BY created_at DESC');
+    res.json(result.rows);
+  } catch (error) {
+    console.error(error);
+    res.status(500).json({ ok: false, message: 'Could not load messages.' });
+  }
+});
 app.put('/api/admin/profile', auth, async (req, res) => {
   const pool = await requireDb(res);
   if (!pool) return;

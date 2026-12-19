@@ -89,6 +89,16 @@ CREATE TABLE IF NOT EXISTS certificates (
   updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 
+CREATE TABLE IF NOT EXISTS contact_messages (
+  id TEXT PRIMARY KEY,
+  full_name TEXT NOT NULL,
+  email TEXT NOT NULL,
+  subject TEXT NOT NULL,
+  message TEXT NOT NULL,
+  read_at TIMESTAMPTZ,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
 CREATE INDEX IF NOT EXISTS projects_sort_order_idx ON projects (sort_order, created_at);
 CREATE INDEX IF NOT EXISTS skills_sort_order_idx ON skills (sort_order, created_at);
 CREATE INDEX IF NOT EXISTS experiences_sort_order_idx ON experiences (sort_order, created_at);
